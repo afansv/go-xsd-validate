@@ -1,6 +1,7 @@
 package xsdvalidate
 
 import (
+	"bytes"
 	"errors"
 	"fmt"
 	"io"
@@ -43,9 +44,10 @@ func (r ValidateResult) Err() error {
 	return errors.Join(errs...)
 }
 
-// Schema is a compiled XSD 1.0 schema that can be reused across validations.
+// Schema is a loaded XML schema that can be reused across validations.
 type Schema struct {
 	compiled *xsd.Schema
+	wasm     *wasmSchema
 }
 
 // NewSchemaFromReader compiles a standalone XSD. It does not close r or resolve
@@ -54,6 +56,10 @@ func NewSchemaFromReader(r io.Reader) (*Schema, error) {
 	data, err := io.ReadAll(r)
 	if err != nil {
 		return nil, err
+	}
+	if schemaUses11(bytes.NewReader(data)) {
+		const name = "schema.xsd"
+		return loadSchema11(fstest.MapFS{name: {Data: data}}, name)
 	}
 	// A URI root makes all its references use the loader's fetch path,
 	// which is disabled, rather than look up the root itself in MapFS.
@@ -74,7 +80,18 @@ func NewSchemaFromFilename(filename string) (*Schema, error) {
 	}
 	defer root.Close()
 
-	s, err := loadSchema(root.FS(), name)
+	header, err := root.Open(name)
+	if err != nil {
+		return nil, fmt.Errorf("load schema %q: %w", filename, err)
+	}
+	use11 := schemaUses11(header)
+	header.Close()
+
+	load := loadSchema
+	if use11 {
+		load = loadSchema11
+	}
+	s, err := load(root.FS(), name)
 	if err != nil {
 		return nil, fmt.Errorf("load schema %q: %w", filename, err)
 	}
@@ -120,6 +137,9 @@ func ValidateByFilenames(filename, schemaFilename string, stopOnFirstErr bool) (
 }
 
 func validate(s *Schema, doc []byte, filename string, stopOnFirstErr bool) (ValidateResult, error) {
+	if s != nil && s.wasm != nil {
+		return s.wasm.validate(doc, filename, stopOnFirstErr)
+	}
 	if s == nil || s.compiled == nil {
 		return ValidateResult{}, errors.New("no compiled schema")
 	}
