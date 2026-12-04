@@ -15,7 +15,6 @@ import (
 type ResultProblem struct {
 	Filename string
 	Line     int
-	Col      int
 	Issue    string
 }
 
@@ -34,7 +33,7 @@ func (r ValidateResult) Err() error {
 	for _, p := range r.Problems {
 		errs = append(
 			errs,
-			fmt.Errorf("%s (line: %d, col: %d)", p.Issue, p.Line, p.Col),
+			fmt.Errorf("%s (line: %d)", p.Issue, p.Line),
 		)
 	}
 	if len(errs) == 0 {

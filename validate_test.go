@@ -40,7 +40,7 @@ func TestValidateFromReader(t *testing.T) {
 	got, err = ValidateFromReader(schema, strings.NewReader(invalidXML), false)
 	requireProblems(t, got, err, 2)
 	for i, p := range got.Problems {
-		if p.Line != i+2 || p.Filename != "" || p.Col != 0 || !strings.Contains(p.Issue, "bad") {
+		if p.Line != i+2 || p.Filename != "" || !strings.Contains(p.Issue, "bad") {
 			t.Errorf("problem %d: %+v, want diagnostic for bad value on line %d without filename or column", i, p, i+2)
 		}
 	}
@@ -95,8 +95,8 @@ func TestValidateByFilenames(t *testing.T) {
 	xmlPath := dir + string(filepath.Separator) + "." + string(filepath.Separator) + "doc.xml"
 	got, err = ValidateByFilenames(xmlPath, main, false)
 	requireProblems(t, got, err, 1)
-	if p := got.Problems[0]; p.Filename != xmlPath || p.Line != 1 || p.Col != 0 {
-		t.Errorf("diagnostic = %+v, want original XML path %q, line 1, column 0", p, xmlPath)
+	if p := got.Problems[0]; p.Filename != xmlPath || p.Line != 1 {
+		t.Errorf("diagnostic = %+v, want original XML path %q, line 1", p, xmlPath)
 	}
 
 	schema, err := NewSchemaFromFilename(main)
