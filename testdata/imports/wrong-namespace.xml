@@ -1,0 +1,4 @@
+<?xml version="1.0"?>
+<order xmlns="urn:orders">
+  <product><code>AB-123</code></product>
+</order>

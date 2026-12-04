@@ -1,0 +1,5 @@
+<?xml version="1.0"?>
+<order xmlns="urn:orders" xmlns:p="urn:products">
+  <p:product><p:code>bad-code</p:code></p:product>
+  <p:product><p:code>AB-12</p:code></p:product>
+</order>

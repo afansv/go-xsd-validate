@@ -1,0 +1,13 @@
+<?xml version="1.0"?>
+<xs:schema xmlns:xs="http://www.w3.org/2001/XMLSchema"
+           xmlns:c="urn:codes" targetNamespace="urn:products"
+           elementFormDefault="qualified">
+  <xs:import namespace="urn:codes" schemaLocation="../shared/codes.xsd"/>
+  <xs:element name="product">
+    <xs:complexType>
+      <xs:sequence>
+        <xs:element name="code" type="c:ProductCode"/>
+      </xs:sequence>
+    </xs:complexType>
+  </xs:element>
+</xs:schema>
