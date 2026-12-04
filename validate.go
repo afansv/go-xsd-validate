@@ -87,7 +87,20 @@ func NewSchemaFromFilename(filename string) (*Schema, error) {
 }
 
 func loadFileSchema(fsys fs.FS, name string) (*Schema, error) {
-	data, err := fs.ReadFile(fsys, name)
+	f, err := fsys.Open(name)
+	if err != nil {
+		return nil, err
+	}
+	defer f.Close()
+	info, err := f.Stat()
+	if err != nil {
+		return nil, err
+	}
+	// Reject pipes and devices: reading the root must not block or run forever.
+	if !info.Mode().IsRegular() {
+		return nil, fs.ErrInvalid
+	}
+	data, err := io.ReadAll(f)
 	if err != nil {
 		return nil, err
 	}
