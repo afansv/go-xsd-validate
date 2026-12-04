@@ -110,6 +110,27 @@ func TestValidateByFilenames(t *testing.T) {
 	requireValid(t, got, err)
 }
 
+func TestSchemaFilenameSymlinkParent(t *testing.T) {
+	dir := t.TempDir()
+	writeTestFile(t, dir, "main.xsd", `<xs:schema xmlns:xs="http://www.w3.org/2001/XMLSchema"/>`)
+	writeTestFile(t, dir, "real/main.xsd", intSchema)
+	if err := os.Mkdir(filepath.Join(dir, "real", "child"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	link := filepath.Join(dir, "alias")
+	if err := os.Symlink(filepath.Join("real", "child"), link); err != nil {
+		t.Skipf("cannot create symlink: %v", err)
+	}
+	sep := string(filepath.Separator)
+	name := link + sep + ".." + sep + "main.xsd"
+	schema, err := NewSchemaFromFilename(name)
+	if err != nil {
+		t.Fatal(err)
+	}
+	got, err := ValidateFromReader(schema, strings.NewReader(validXML), false)
+	requireValid(t, got, err)
+}
+
 func TestValidateTransitiveImports(t *testing.T) {
 	t.Setenv("PATH", t.TempDir())
 	dir := filepath.Join("testdata", "imports")
@@ -180,15 +201,18 @@ func TestIncompleteSchema(t *testing.T) {
 		})
 	}
 
-	t.Chdir(dir)
 	writeTestFile(t, dir, "missing.xsd", `<xs:schema xmlns:xs="http://www.w3.org/2001/XMLSchema"/>`)
-	schema, err := NewSchemaFromReader(strings.NewReader(includesSibling))
-	if schema != nil || err == nil || !strings.Contains(err.Error(), "missing.xsd") {
-		t.Fatalf("reader schema = %v, error = %v; want unresolved include despite file in working directory", schema, err)
+	t.Chdir(dir)
+	for _, name := range []string{"missing.xsd", "schema.xsd", "reader:schema.xsd"} {
+		doc := strings.Replace(includesSibling, "missing.xsd", name, 1)
+		schema, err := NewSchemaFromReader(strings.NewReader(doc))
+		if schema != nil || err == nil || !strings.Contains(err.Error(), name) {
+			t.Fatalf("schema = %v, error = %v; want readable error naming unresolved include %q", schema, err, name)
+		}
 	}
 
 	readErr := errors.New("reader failed")
-	schema, err = NewSchemaFromReader(iotest.ErrReader(readErr))
+	schema, err := NewSchemaFromReader(iotest.ErrReader(readErr))
 	if schema != nil || !errors.Is(err, readErr) {
 		t.Fatalf("reader schema = %v, error = %v; want no schema and %v", schema, err, readErr)
 	}

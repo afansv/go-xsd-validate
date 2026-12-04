@@ -55,20 +55,26 @@ func NewSchemaFromReader(r io.Reader) (*Schema, error) {
 	if err != nil {
 		return nil, err
 	}
-	const name = "schema.xsd"
+	// A URI root makes all its references use the loader's fetch path,
+	// which is disabled, rather than look up the root itself in MapFS.
+	const name = "reader:schema.xsd"
 	return loadSchema(fstest.MapFS{name: {Data: data}}, name)
 }
 
 // NewSchemaFromFilename compiles an XSD and its dependencies, rooted at the
 // directory containing filename.
 func NewSchemaFromFilename(filename string) (*Schema, error) {
-	root, err := os.OpenRoot(filepath.Dir(filename))
+	dir, name := filepath.Split(filename)
+	if dir == "" {
+		dir = "."
+	}
+	root, err := os.OpenRoot(dir)
 	if err != nil {
 		return nil, fmt.Errorf("open schema directory for %q: %w", filename, err)
 	}
 	defer root.Close()
 
-	s, err := loadSchema(root.FS(), filepath.Base(filename))
+	s, err := loadSchema(root.FS(), name)
 	if err != nil {
 		return nil, fmt.Errorf("load schema %q: %w", filename, err)
 	}
