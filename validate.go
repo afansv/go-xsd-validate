@@ -1,7 +1,6 @@
 package xsdvalidate
 
 import (
-	"bytes"
 	"errors"
 	"fmt"
 	"io"
@@ -57,9 +56,9 @@ func NewSchemaFromReader(r io.Reader) (*Schema, error) {
 	if err != nil {
 		return nil, err
 	}
-	if schemaUses11(bytes.NewReader(data)) {
+	if schemaUses11(data) {
 		const name = "schema.xsd"
-		return loadSchema11(fstest.MapFS{name: {Data: data}}, name)
+		return loadSchema11(schemaSnapshot{files: fstest.MapFS{name: {Data: data}}}, name)
 	}
 	// A URI root makes all its references use the loader's fetch path,
 	// which is disabled, rather than look up the root itself in MapFS.
@@ -80,22 +79,24 @@ func NewSchemaFromFilename(filename string) (*Schema, error) {
 	}
 	defer root.Close()
 
-	header, err := root.Open(name)
-	if err != nil {
-		return nil, fmt.Errorf("load schema %q: %w", filename, err)
-	}
-	use11 := schemaUses11(header)
-	header.Close()
-
-	load := loadSchema
-	if use11 {
-		load = loadSchema11
-	}
-	s, err := load(root.FS(), name)
+	s, err := loadFileSchema(root.FS(), name)
 	if err != nil {
 		return nil, fmt.Errorf("load schema %q: %w", filename, err)
 	}
 	return s, nil
+}
+
+func loadFileSchema(fsys fs.FS, name string) (*Schema, error) {
+	data, err := fs.ReadFile(fsys, name)
+	if err != nil {
+		return nil, err
+	}
+	// The loader must compile the same root we used to select the engine.
+	snapshot := schemaSnapshot{FS: fsys, files: fstest.MapFS{name: {Data: data}}}
+	if schemaUses11(data) {
+		return loadSchema11(snapshot, name)
+	}
+	return loadSchema(snapshot, name)
 }
 
 func loadSchema(fsys fs.FS, name string) (*Schema, error) {

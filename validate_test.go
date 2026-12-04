@@ -2,11 +2,13 @@ package xsdvalidate
 
 import (
 	"errors"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"strconv"
 	"strings"
 	"testing"
+	"testing/fstest"
 	"testing/iotest"
 
 	"github.com/cB-Sigma/xsd"
@@ -129,6 +131,31 @@ func TestSchemaFilenameSymlinkParent(t *testing.T) {
 	}
 	got, err := ValidateFromReader(schema, strings.NewReader(validXML), false)
 	requireValid(t, got, err)
+}
+
+func TestSchemaFileCompilesDetectedRoot(t *testing.T) {
+	for _, version := range []string{"1.0", "1.1"} {
+		t.Run(version, func(t *testing.T) {
+			source := strings.Replace(intSchema, "<xs:schema ", `<xs:schema version="`+version+`" `, 1)
+			files := changingRootFS{fstest.MapFS{"schema.xsd": {Data: []byte(source)}}}
+			s, err := loadFileSchema(files, "schema.xsd")
+			if err != nil {
+				t.Fatal(err)
+			}
+			got, err := ValidateFromReader(s, strings.NewReader(validXML), false)
+			requireValid(t, got, err)
+		})
+	}
+}
+
+type changingRootFS struct{ fsys fstest.MapFS }
+
+func (f changingRootFS) Open(name string) (fs.File, error) {
+	file, err := f.fsys.Open(name)
+	if name == "schema.xsd" {
+		f.fsys[name] = &fstest.MapFile{Data: []byte("<not-a-schema/>")}
+	}
+	return file, err
 }
 
 func TestValidateTransitiveImports(t *testing.T) {

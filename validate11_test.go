@@ -44,8 +44,9 @@ func TestXSD11WildcardPriority(t *testing.T) {
 
 func TestXSD11FileAssertions(t *testing.T) {
 	dir := t.TempDir()
-	main := writeTestFile(t, dir, "schema.xsd", `<xs:schema xmlns:xs="http://www.w3.org/2001/XMLSchema"
-    xmlns:vc="http://www.w3.org/2007/XMLSchema-versioning" vc:minVersion="1.1">
+	main := writeTestFile(t, dir, "schema.xsd", `<?xml version="1.1"?>
+<xs:schema xmlns:xs="http://www.w3.org/2001/XMLSchema"
+    xmlns:vc="http://www.w3.org/2007/XMLSchema-versioning" vc:minVersion="1.10">
   <xs:include schemaLocation="parts/range.xsd"/>
 </xs:schema>`)
 	included := writeTestFile(t, dir, "parts/range.xsd", `<xs:schema xmlns:xs="http://www.w3.org/2001/XMLSchema">
@@ -68,5 +69,52 @@ func TestXSD11FileAssertions(t *testing.T) {
 	requireProblems(t, result, err, 1)
 	if _, err := NewSchemaFromFilename(main); err == nil {
 		t.Fatal("a new load accepted the missing include")
+	}
+}
+
+func TestXSD11ReaderRouting(t *testing.T) {
+	const source = `<xs:schema xmlns:xs="http://www.w3.org/2001/XMLSchema"
+    xmlns:vc="http://www.w3.org/2007/XMLSchema-versioning" vc:minVersion=" +01.100 ">
+  <xs:element name="root"><xs:complexType><xs:assert test="false()"/></xs:complexType></xs:element>
+</xs:schema>`
+	s, err := NewSchemaFromReader(strings.NewReader("\xef\xbb\xbf" + `<?xml version = '1.1'?><?xml-stylesheet href="style.xsl"?>` + source))
+	if err != nil {
+		t.Fatal(err)
+	}
+	got, err := ValidateFromReader(s, strings.NewReader(`<root/>`), false)
+	requireProblems(t, got, err, 1)
+}
+
+func TestXSD11ReaderRejectsIncludes(t *testing.T) {
+	for _, loc := range []string{"missing.xsd", "schema.xsd", "./schema.xsd", "/schema/schema.xsd", "file:///schema/schema.xsd"} {
+		t.Run(loc, func(t *testing.T) {
+			source := `<xs:schema xmlns:xs="http://www.w3.org/2001/XMLSchema" version="1.1">
+  <xs:include schemaLocation="` + loc + `"/>
+</xs:schema>`
+			if s, err := NewSchemaFromReader(strings.NewReader(source)); s != nil || err == nil || !strings.Contains(err.Error(), loc) {
+				t.Fatalf("schema = %v, error = %v; want unresolved include %q", s, err, loc)
+			}
+		})
+	}
+}
+
+func TestXSD11RequiresDeclaredEntities(t *testing.T) {
+	for _, typ := range []string{"ENTITY", "ENTITIES"} {
+		t.Run(typ, func(t *testing.T) {
+			source := `<xs:schema xmlns:xs="http://www.w3.org/2001/XMLSchema" version="1.1">
+  <xs:element name="root" type="xs:` + typ + `"/>
+</xs:schema>`
+			s, err := NewSchemaFromReader(strings.NewReader(source))
+			if err != nil {
+				t.Fatal(err)
+			}
+			for _, prolog := range []string{"", `<!DOCTYPE root [<!NOTATION png SYSTEM "image/png"><!ENTITY photo SYSTEM "sample.png" NDATA png>]>`} {
+				got, err := ValidateFromReader(s, strings.NewReader(prolog+`<root>photo</root>`), false)
+				requireProblems(t, got, err, 1)
+				if !strings.Contains(got.Problems[0].Issue, "not declared as an unparsed entity") {
+					t.Fatal(got.Problems[0])
+				}
+			}
+		})
 	}
 }

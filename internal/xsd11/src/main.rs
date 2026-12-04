@@ -5,7 +5,7 @@ use xsd_schema::{
         ValidationSink, ValidationWarning,
     },
     xml::ParseLimits,
-    SchemaSetBuilder,
+    LocationRequest, SchemaResolver, SchemaSetBuilder,
 };
 
 struct Problems<'a>(&'a mut Vec<String>);
@@ -24,7 +24,16 @@ fn run() -> Result<(), Box<dyn Error>> {
     let mut args = env::args().skip(1);
     let mode = args.next().ok_or("missing mode")?;
     let path = args.next().ok_or("missing schema path")?;
-    let compiled = SchemaSetBuilder::xsd11().add("", &path)?.compile()?;
+    let mut builder = SchemaSetBuilder::xsd11();
+    if args.next().as_deref() == Some("true") {
+        // Reader schemas have no base path. Block external directives before
+        // resolution so none can alias the synthetic root.
+        builder.set_location_rewriter(|r: &LocationRequest<'_>, _: &SchemaResolver| {
+            (r.kind.is_some() && !r.location.starts_with("embedded://"))
+                .then(|| "reader:unavailable".into())
+        });
+    }
+    let compiled = builder.add("", &path)?.compile()?;
     if let Some(failure) = compiled.directive_failures().first() {
         return Err(format!("unresolved schema location: {failure:?}").into());
     }
@@ -37,6 +46,8 @@ fn run() -> Result<(), Box<dyn Error>> {
     let mut errors = Vec::new();
     let mut runtime = validator.start_run(Problems(&mut errors));
     runtime.set_parse_limits(ParseLimits::none().with_max_depth(256));
+    // The XML driver does not process DTD declarations.
+    runtime.set_unparsed_entities(Default::default());
     let result = drive_quick_xml(io::stdin().lock(), &mut runtime, schema);
     drop(runtime);
     let problems = match result {

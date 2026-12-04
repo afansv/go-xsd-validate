@@ -8,7 +8,7 @@ on:
 
 jobs:
   test:
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04-arm
     steps:
       - uses: actions/checkout@v4
 
@@ -16,6 +16,11 @@ jobs:
         uses: actions/setup-go@v5
         with:
           go-version-file: go.mod
+
+      - name: Verify embedded WASM
+        run: |
+          go generate ./...
+          git diff --exit-code -- internal/xsd11/xsd11.wasm
 
       - name: Run tests
         run: go test -v ./...

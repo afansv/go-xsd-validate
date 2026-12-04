@@ -4,7 +4,7 @@
 
 Validate XML against **XSD 1.0 and 1.1** from filenames or `io.Reader` values. Requires Go 1.26+.
 
-The root schema selects the engine: `version="1.1"` or `vc:minVersion="1.1"` (namespace `http://www.w3.org/2007/XMLSchema-versioning`) selects [xsd-schema](https://github.com/semyonc/xsd-schema) running in embedded WASI via wazero. Unmarked and `version="1.0"` schemas continue to use the native Go engine. Neither engine needs an external executable.
+The root schema selects the engine: `version="1.1"` or `vc:minVersion` equal to the decimal `1.1` (including `1.10`, in namespace `http://www.w3.org/2007/XMLSchema-versioning`) selects [xsd-schema](https://github.com/semyonc/xsd-schema) running in embedded WASI via wazero. Unmarked and `version="1.0"` schemas continue to use the native Go engine. Neither engine needs an external executable.
 
 File-based schemas resolve `xs:include` and `xs:import` locations relative to the referencing XSD, within the directory tree of the main schema. Schemas loaded from a reader have no base directory and cannot load other files. Validation does not fetch remote schemas, load external entities, or select a schema from XML hints.
 
@@ -16,6 +16,8 @@ XML syntax errors and XSD violations return an invalid `ValidateResult` with `Pr
 
 - XSD 1.0 inputs support UTF-8, US-ASCII, and ISO-8859-1. For XSD 1.1, use UTF-8 for both XML and XSD.
 - The parser can accept duplicate namespace declarations and Unicode whitespace outside the root element that XML does not allow. Syntax-error line numbers may appear only in the message; `ResultProblem.Line` is then `0`.
+- Both engines can incorrectly accept Unicode whitespace such as U+00A0 (non-breaking space) in element-only content. Use only XML whitespace there: space, tab, carriage return, and line feed.
+- The XSD 1.1 driver does not read DTD entity declarations. Values of type `xs:ENTITY` or `xs:ENTITIES` are therefore rejected as undeclared, even if an internal DTD subset declares the names.
 - Schema locations are treated as paths, not decoded URI references. Use literal relative paths for local files. Identical XSDs in different directories may be treated as one file, so their relative dependencies may not all be loaded.
 - Unresolved locations reported by the loader are errors. An unfetched remote import may be ignored without a warning if another schema already supplies its namespace.
 - A content-model work limit encountered after the engine has recorded 200 diagnostics may be omitted, leaving an invalid result instead of an outer error.
@@ -60,4 +62,4 @@ func main() {
 }
 ```
 
-To rebuild the embedded engine, install Rust with the `wasm32-wasip1` target and run `go generate`. The guest sources and dependency lockfile are in `internal/xsd11`.
+To rebuild the embedded engine, run `go generate ./...` with Docker capable of running Linux ARM64 containers. The build uses a pinned Rust image and the lockfile in `internal/xsd11` so CI can compare the generated WASM byte for byte. Docker is only needed to regenerate WASM, not to use the Go library.

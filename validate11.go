@@ -10,6 +10,8 @@ import (
 	"fmt"
 	"io"
 	"io/fs"
+	"regexp"
+	"strconv"
 	"strings"
 	"sync"
 	"testing/fstest"
@@ -22,13 +24,22 @@ import (
 //go:embed internal/xsd11/xsd11.wasm
 var xsd11Wasm []byte
 
-//go:generate cargo build --locked --manifest-path internal/xsd11/Cargo.toml --release --target wasm32-wasip1 --target-dir internal/xsd11/target
-//go:generate cp internal/xsd11/target/wasm32-wasip1/release/xsd11.wasm internal/xsd11/xsd11.wasm
+//go:generate sh internal/xsd11/build.sh
 
-func schemaUses11(r io.Reader) bool {
-	d := xml.NewDecoder(r)
-	// Only read the ASCII schema header; the backend handles the document itself.
-	d.CharsetReader = func(_ string, input io.Reader) (io.Reader, error) { return input, nil }
+// vc:minVersion is an xs:decimal. Match all spellings of the supported
+// minimum 1.1, without rounding or accepting non-decimal syntax.
+var xsd11Minimum = regexp.MustCompile(`^\+?0*1\.10*$`)
+
+func schemaUses11(data []byte) bool {
+	data = bytes.TrimLeft(bytes.TrimPrefix(data, []byte("\xef\xbb\xbf")), " \t\r\n")
+	if tail, ok := bytes.CutPrefix(data, []byte("<?xml")); ok && len(tail) > 0 && strings.ContainsRune(" \t\r\n", rune(tail[0])) {
+		// encoding/xml cannot read XML 1.1 declarations. Skip the declaration
+		// only for routing; the selected loader still receives the original bytes.
+		if _, rest, ok := bytes.Cut(tail, []byte("?>")); ok {
+			data = rest
+		}
+	}
+	d := xml.NewDecoder(bytes.NewReader(data))
 	for {
 		tok, err := d.Token()
 		if err != nil {
@@ -40,8 +51,9 @@ func schemaUses11(r io.Reader) bool {
 		}
 		if start.Name.Space == "http://www.w3.org/2001/XMLSchema" && start.Name.Local == "schema" {
 			for _, a := range start.Attr {
-				if strings.TrimSpace(a.Value) == "1.1" && (a.Name == (xml.Name{Local: "version"}) ||
-					a.Name == (xml.Name{Space: "http://www.w3.org/2007/XMLSchema-versioning", Local: "minVersion"})) {
+				value := strings.TrimSpace(a.Value)
+				if (a.Name == (xml.Name{Local: "version"}) && value == "1.1") ||
+					(a.Name == (xml.Name{Space: "http://www.w3.org/2007/XMLSchema-versioning", Local: "minVersion"}) && xsd11Minimum.MatchString(value)) {
 					return true
 				}
 			}
@@ -72,24 +84,26 @@ var xsd11Engine = sync.OnceValues(func() (wasmEngine, error) {
 })
 
 type wasmSchema struct {
-	name  string
-	files fstest.MapFS
+	name       string
+	files      fstest.MapFS
+	standalone bool
 }
 
-// Record only files the engine actually opens, so a Schema can be reused after
-// the source directory has been removed and no unrelated files are retained.
+// Hold the root bytes used for engine selection. For WASI, also record the
+// dependency files it opens so validation does not need the source directory.
 type schemaSnapshot struct {
 	fs.FS
-	files fstest.MapFS
+	files   fstest.MapFS
+	capture bool
 }
 
 func (s schemaSnapshot) Open(name string) (fs.File, error) {
-	if s.files[name] != nil {
+	if s.files[name] != nil || s.FS == nil {
 		return s.files.Open(name)
 	}
 	f, err := s.FS.Open(name)
-	if err != nil {
-		return nil, err
+	if err != nil || !s.capture {
+		return f, err
 	}
 	info, err := f.Stat()
 	if err == nil && info.IsDir() {
@@ -110,15 +124,16 @@ func (s schemaSnapshot) Open(name string) (fs.File, error) {
 	return s.files.Open(name)
 }
 
-func loadSchema11(fsys fs.FS, name string) (*Schema, error) {
-	files := fstest.MapFS{}
-	if _, err := runXSD11(schemaSnapshot{FS: fsys, files: files}, name, "compile", nil); err != nil {
+func loadSchema11(snapshot schemaSnapshot, name string) (*Schema, error) {
+	snapshot.capture = true
+	s := &wasmSchema{name: name, files: snapshot.files, standalone: snapshot.FS == nil}
+	if _, err := s.run(snapshot, "compile", nil); err != nil {
 		return nil, err
 	}
-	return &Schema{wasm: &wasmSchema{name: name, files: files}}, nil
+	return &Schema{wasm: s}, nil
 }
 
-func runXSD11(fsys fs.FS, name, mode string, doc []byte) ([]byte, error) {
+func (s *wasmSchema) run(fsys fs.FS, mode string, doc []byte) ([]byte, error) {
 	engine, err := xsd11Engine()
 	if err != nil {
 		return nil, fmt.Errorf("initialize XSD 1.1 engine: %w", err)
@@ -128,7 +143,7 @@ func runXSD11(fsys fs.FS, name, mode string, doc []byte) ([]byte, error) {
 	var out, diagnostics bytes.Buffer
 	// ponytail: instantiate per call to isolate guest state; cache compiled schemas inside reusable guests if recompiling becomes a bottleneck.
 	guest, err := engine.runtime.InstantiateModule(ctx, engine.module, wazero.NewModuleConfig().
-		WithName("").WithArgs("xsd11", mode, "/schema/"+name).
+		WithName("").WithArgs("xsd11", mode, "/schema/"+s.name, strconv.FormatBool(s.standalone)).
 		WithFSConfig(wazero.NewFSConfig().WithFSMount(fsys, "/schema")).
 		WithStdin(bytes.NewReader(doc)).WithStdout(&out).WithStderr(&diagnostics).
 		WithRandSource(rand.Reader).WithSysWalltime())
@@ -140,7 +155,7 @@ func runXSD11(fsys fs.FS, name, mode string, doc []byte) ([]byte, error) {
 }
 
 func (s *wasmSchema) validate(doc []byte, filename string, first bool) (ValidateResult, error) {
-	out, err := runXSD11(s.files, s.name, "validate", doc)
+	out, err := s.run(s.files, "validate", doc)
 	if err != nil {
 		return ValidateResult{}, err
 	}
